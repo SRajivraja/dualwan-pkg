@@ -10,15 +10,18 @@ jobs:
         run: |
           MK=$(find . -name Makefile -not -path './.git/*' | head -n1)
           echo "Found Makefile at: $MK"
-          mkdir -p pkgfeed/dualwan-setup
-          cp -r "$(dirname "$MK")"/. pkgfeed/dualwan-setup/
-          ls -R pkgfeed
+          SRC=$(dirname "$MK")
+          mkdir -p /tmp/stage
+          cp -r "$SRC"/. /tmp/stage/
+          mkdir -p dualwan-setup
+          cp -r /tmp/stage/. dualwan-setup/
+          ls -R dualwan-setup
 
       - uses: openwrt/gh-action-sdk@main
         env:
           ARCH: aarch64_cortex-a53-25.12.5
           PACKAGES: dualwan-setup
-          FEED_DIR: ${{ github.workspace }}/pkgfeed
+          FEED_DIR: ${{ github.workspace }}
 
       - uses: actions/upload-artifact@v4
         with:
