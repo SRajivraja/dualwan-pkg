@@ -1,0 +1,16 @@
+name: Build dualwan-setup
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: openwrt/gh-action-sdk@main
+        env:
+          ARCH: aarch64_cortex-a53-25.12.5
+          PACKAGES: dualwan-setup
+          FEED_DIR: ${{ github.workspace }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dualwan-apk
+          path: bin/packages/**/*.apk
