@@ -5,11 +5,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Arrange package folder
+        run: |
+          MK=$(find . -name Makefile -not -path './.git/*' | head -n1)
+          echo "Found Makefile at: $MK"
+          mkdir -p pkgfeed/dualwan-setup
+          cp -r "$(dirname "$MK")"/. pkgfeed/dualwan-setup/
+          ls -R pkgfeed
+
       - uses: openwrt/gh-action-sdk@main
         env:
           ARCH: aarch64_cortex-a53-25.12.5
           PACKAGES: dualwan-setup
-          FEED_DIR: ${{ github.workspace }}
+          FEED_DIR: ${{ github.workspace }}/pkgfeed
+
       - uses: actions/upload-artifact@v4
         with:
           name: dualwan-apk
