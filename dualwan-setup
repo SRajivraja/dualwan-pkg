@@ -1,0 +1,124 @@
+#!/bin/sh
+# dualwan-setup - one-command dual-WAN load balancing for OpenWrt (mwan3)
+# Usage:
+#   dualwan-setup <wan2-port>   e.g. dualwan-setup lan4
+#   dualwan-setup undo          restore the config saved before the last run
+#   dualwan-setup status
+# <wan2-port> = the physical port (as named in OpenWrt) where the second
+# router is plugged in. WAN1 is your existing "wan" interface.
+
+BK=/root/dualwan-backup
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+case "$1" in
+  ""|-h|--help)
+    sed -n '2,9p' "$0"; exit 0 ;;
+  status)
+    mwan3 status; exit 0 ;;
+  undo)
+    [ -d "$BK" ] || die "no backup found in $BK"
+    cp $BK/network $BK/firewall /etc/config/ || die "restore failed"
+    [ -f $BK/mwan3 ] && cp $BK/mwan3 /etc/config/mwan3
+    /etc/init.d/network restart; /etc/init.d/firewall restart
+    /etc/init.d/mwan3 restart 2>/dev/null
+    echo "Restored previous configuration."; exit 0 ;;
+esac
+
+PORT="$1"
+[ "$(id -u)" = 0 ] || die "run as root"
+ip link show "$PORT" >/dev/null 2>&1 || die "port '$PORT' not found. Run: ip link"
+uci -q get network.wan >/dev/null || die "no 'wan' interface found (WAN1 must be named 'wan')"
+
+echo "[1/6] Installing packages..."
+if command -v apk >/dev/null 2>&1; then
+  apk update && apk add mwan3 luci-app-mwan3 || die "apk install failed"
+else
+  opkg update && opkg install mwan3 luci-app-mwan3 || die "opkg install failed"
+fi
+
+echo "[2/6] Backing up config to $BK ..."
+mkdir -p "$BK"
+cp /etc/config/network /etc/config/firewall "$BK"/
+[ -f /etc/config/mwan3 ] && cp /etc/config/mwan3 "$BK"/
+
+echo "[3/6] Freeing $PORT from the LAN bridge..."
+for s in $(uci show network | grep "\.name='br-lan'" | cut -d. -f2); do
+  uci -q del_list network.$s.ports="$PORT"
+done
+
+echo "[4/6] Creating wan2 on $PORT (DHCP)..."
+uci set network.wan2=interface
+uci set network.wan2.proto='dhcp'
+uci set network.wan2.device="$PORT"
+uci set network.wan2.metric='20'
+uci -q set network.wan.metric='10'
+uci commit network
+
+echo "[5/6] Firewall: add wan2 to WAN zone, disable flow offloading..."
+for z in $(uci show firewall | grep "\.name='wan'" | cut -d. -f2); do
+  uci -q del_list firewall.$z.network='wan2'
+  uci add_list firewall.$z.network='wan2'
+done
+uci set firewall.@defaults[0].flow_offloading='0'
+uci set firewall.@defaults[0].flow_offloading_hw='0'
+uci commit firewall
+
+echo "[6/6] Writing mwan3 balanced policy (equal weights)..."
+cat > /etc/config/mwan3 <<'CFG'
+config globals 'globals'
+	option mmx_mask '0x3F00'
+
+config interface 'wan'
+	option enabled '1'
+	option family 'ipv4'
+	option track_method 'ping'
+	list track_ip '1.1.1.1'
+	list track_ip '8.8.8.8'
+	option reliability '1'
+	option count '1'
+	option timeout '2'
+	option interval '5'
+	option down '3'
+	option up '3'
+
+config interface 'wan2'
+	option enabled '1'
+	option family 'ipv4'
+	option track_method 'ping'
+	list track_ip '1.1.1.1'
+	list track_ip '8.8.8.8'
+	option reliability '1'
+	option count '1'
+	option timeout '2'
+	option interval '5'
+	option down '3'
+	option up '3'
+
+config member 'wan_m1_w1'
+	option interface 'wan'
+	option metric '1'
+	option weight '1'
+
+config member 'wan2_m1_w1'
+	option interface 'wan2'
+	option metric '1'
+	option weight '1'
+
+config policy 'balanced'
+	list use_member 'wan_m1_w1'
+	list use_member 'wan2_m1_w1'
+
+config rule 'default_rule'
+	option dest_ip '0.0.0.0/0'
+	option use_policy 'balanced'
+CFG
+
+/etc/init.d/network restart
+/etc/init.d/firewall restart
+/etc/init.d/mwan3 enable
+/etc/init.d/mwan3 restart
+echo
+echo "Done. Check with: dualwan-setup status"
+echo "Tune weights (e.g. 2 and 1 for 100/50 Mbps lines): LuCI > Network > MultiWAN Manager > Members"
+echo "Undo: dualwan-setup undo"
